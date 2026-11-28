@@ -1,1 +1,77 @@
-init
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Standardized Research Paper Card",
+  "type": "object",
+  "required": [
+    "title",
+    "authors",
+    "venue_or_year",
+    "domain_tags",
+    "research_question",
+    "data_and_materials",
+    "methodology",
+    "experimental_or_method_conditions",
+    "validity_preconditions",
+    "key_findings",
+    "conclusions",
+    "limitations",
+    "anchors"
+  ],
+  "properties": {
+    "title": { "type": "string" },
+    "authors": {
+      "oneOf": [
+        { "type": "array", "items": { "type": "string" } },
+        { "type": "string" }
+      ]
+    },
+    "venue_or_year": { "type": "string" },
+    "domain_tags": { "type": "array", "items": { "type": "string" } },
+    "research_question": { "type": "string" },
+    "data_and_materials": { "type": "string" },
+    "methodology": { "type": "string" },
+    "experimental_or_method_conditions": { "type": "string" },
+    "validity_preconditions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "key_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim", "metrics_or_values", "anchors"],
+        "properties": {
+          "claim": { "type": "string" },
+          "metrics_or_values": { "type": "string" },
+          "anchors": { "type": "array", "items": { "$ref": "#/$defs/anchor" } }
+        }
+      }
+    },
+    "conclusions": { "type": "string" },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "anchors": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/anchor" }
+    }
+  },
+  "$defs": {
+    "anchor": {
+      "type": "object",
+      "required": ["source_file", "page", "section_title", "quote"],
+      "properties": {
+        "source_file": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1 },
+        "page_type": { "type": "string", "enum": ["physical", "virtual"] },
+        "section_id": { "type": "string" },
+        "section_title": { "type": "string" },
+        "paragraph_id": { "type": "string" },
+        "object_ref": { "type": "string" },
+        "quote": { "type": "string" },
+        "verified_status": { "type": "string" }
+      }
+    }
+  }
+}

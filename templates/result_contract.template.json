@@ -1,0 +1,65 @@
+{
+  "case_id": "",
+  "status": "partial",
+  "status_reason": "Initial checkpoint created before full section synthesis.",
+  "material_hazards": [],
+  "sources": [],
+  "section_summaries": [
+    {
+      "section_id": "sec_1",
+      "section_title": "",
+      "level": 1,
+      "page_range": [1, 1],
+      "connects_from": null,
+      "leads_to": null,
+      "purpose": "",
+      "methods_or_arguments": "",
+      "key_results": "not_reported",
+      "conclusions": "",
+      "limitations_noted": "not_reported",
+      "anchors": []
+    }
+  ],
+  "paper_card": {
+    "title": "",
+    "authors": "not_reported",
+    "venue_or_year": "not_reported",
+    "domain_tags": [],
+    "research_question": "",
+    "data_and_materials": "",
+    "methodology": "",
+    "experimental_or_method_conditions": "",
+    "validity_preconditions": [],
+    "key_findings": [],
+    "conclusions": "",
+    "limitations": [],
+    "anchors": []
+  },
+  "knowledge_items": [
+    {
+      "item_id": "KI-001",
+      "category": "method",
+      "canonical_name": "",
+      "aliases": [],
+      "definition_or_statement": "",
+      "validity_scope": "not_reported",
+      "anchors": [],
+      "review_mode": "machine_verified",
+      "review_reason": ""
+    }
+  ],
+  "task_answers": {},
+  "uncertainty": {
+    "not_reported": [],
+    "unverifiable": [],
+    "conflicts": [],
+    "assumptions_made": []
+  },
+  "change_records": [
+    {
+      "timestamp_utc": "",
+      "stage": "checkpoint",
+      "summary": "Initialized contract-aligned result template."
+    }
+  ]
+}
