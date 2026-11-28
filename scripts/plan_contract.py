@@ -257,10 +257,16 @@ def build_section_queue(doc_index: Dict[str, Any]) -> Tuple[List[Dict[str, Any]]
                 "level": sec["level"],
                 "page_range": [sec["start_page"], sec["end_page"]],
                 "paragraph_count": sec.get("paragraph_count", 0),
+                "heading_source": sec.get("heading_source", "native"),
+                "in_scope": sec.get("in_scope", True),
                 "priority": (
-                    "low_appendix_or_refs"
-                    if re.search(r"\b(references|bibliography|acknowledg|appendix)\b|参考文献|致谢|附录", sec["section_title"], re.IGNORECASE)
-                    else "core"
+                    "out_of_scope"
+                    if not sec.get("in_scope", True)
+                    else (
+                        "low_appendix_or_refs"
+                        if re.search(r"\b(references|bibliography|acknowledg|appendix)\b|参考文献|致谢|附录", sec["section_title"], re.IGNORECASE)
+                        else "core"
+                    )
                 ),
             })
 
@@ -324,14 +330,16 @@ def create_plan_and_checkpoint(
     )
 
     plan = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "case_id": case_id,
+        "task_instruction": str(case_data.get("task_instruction") or case_data.get("instruction") or "").strip(),
         "target_language": target_lang,
         "output_contract_fields": contract_fields,
         "required_artifacts": contract_artifacts,
         "requires_visual_preview": requires_visual_preview,
         "task_questions": task_questions,
+        "resources_manifest_entries": doc_index.get("resources_manifest_entries", []),
         "reading_strategy": "hierarchical_map_reduce" if is_ultra_long else "full_section_aligned",
         "label_audit": label_audit,
         "hazards": hazards,

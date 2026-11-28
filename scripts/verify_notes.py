@@ -686,10 +686,10 @@ def audit_result(
                 "detail": f"Detected placeholder tokens {sorted(set(ph))} while status is 'completed'.",
             })
 
-    # 2. Section alignment coverage AND order monotonicity audit
+    # 2. Section alignment coverage AND order monotonicity audit (respects in_scope=False)
     real_core_sections = [
         s for s in lookup["all_sections"]
-        if not OPTIONAL_SECTION_RE.search(s.get("section_title", ""))
+        if s.get("in_scope", True) and not OPTIONAL_SECTION_RE.search(s.get("section_title", ""))
     ]
     top_levels = sorted({s.get("level", 1) for s in real_core_sections})
     if top_levels:
@@ -890,6 +890,22 @@ def audit_result(
             human_checklist.append(
                 f"Unverifiable item '{u.get('field_or_question', '')}' ({u.get('anchor_or_page', '')}): {u.get('human_takeover_hint') or u.get('reason', '')}"
             )
+
+    # Guard against falsely labeling unreadable/scanned/encrypted material as 'not_reported'
+    unreadable_hazards = [
+        h for h in (doc_index.get("hazards") or [])
+        if h.get("type") in ("encrypted_pdf", "pdf_backend_unavailable", "empty_input")
+        or (h.get("type") == "scanned_pdf" and bool(h.get("ocr_unresolved_pages")))
+    ]
+    if unreadable_hazards and (unc.get("not_reported") or []):
+        issues.append({
+            "severity": "warning",
+            "category": "epistemic_boundary",
+            "detail": (
+                "Source has unreadable/unresolved scanned or encrypted material; verify that items in "
+                "uncertainty.not_reported were genuinely absent from readable pages rather than unread/unverifiable."
+            ),
+        })
 
     error_count = sum(1 for i in issues if i["severity"] == "error")
     warning_count = sum(1 for i in issues if i["severity"] == "warning")

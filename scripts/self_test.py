@@ -549,6 +549,88 @@ def test_scenario_10_running_headers_and_twocol_zoning(tmp: Path) -> None:
     ], f"unexpected order: {tokens}"
 
 
+def test_scenario_11_resources_yaml_and_appendix_headings(tmp: Path) -> None:
+    inp, env_dir, work = tmp / "s11_in", tmp / "s11_env", tmp / "s11_work"
+    inp.mkdir()
+    (env_dir / "ref").mkdir(parents=True)
+    paper_txt = (
+        "1. Overview\nCore summary.\n\n"
+        "Appendix A: Theoretical Proofs\nProof details here.\n\n"
+        "A.1 Convergence Lemma\nLemma body.\n\n"
+        "S1. Supplementary Setup\nExtra details.\n"
+    )
+    (env_dir / "ref" / "bundled_paper.txt").write_text(paper_txt, encoding="utf-8")
+    (env_dir / "resources.yaml").write_text(
+        "resources:\n  - name: paper\n    path: ref/bundled_paper.txt\n    description: Bundled paper\n",
+        encoding="utf-8",
+    )
+    (inp / "unheaded.txt").write_text("Plain prose without any heading markers at all.\n\nSecond paragraph.", encoding="utf-8")
+
+    p1 = run_script("ingest_paper.py", ["--input-dir", inp, "--work-dir", work, "--resources", env_dir / "resources.yaml"])
+    assert p1.returncode == 0, p1.stderr
+    idx = json.loads((work / "doc_index.json").read_text(encoding="utf-8"))
+    by_base = {s["basename"]: s for s in idx["sources"]}
+    assert "bundled_paper.txt" in by_base, "resources.yaml bundled file not discovered"
+    titles = [s["section_title"] for s in by_base["bundled_paper.txt"]["sections"]]
+    assert any("Appendix A" in t for t in titles), f"Missing Appendix A in {titles}"
+    assert any("A.1" in t for t in titles), f"Missing A.1 in {titles}"
+    assert any("S1" in t for t in titles), f"Missing S1 in {titles}"
+    assert by_base["unheaded.txt"]["sections"][0]["heading_source"] == "derived_unheaded"
+
+
+def test_scenario_12_refine_structure_and_scope(tmp: Path) -> None:
+    inp, work, out = tmp / "s12_in", tmp / "s12_work", tmp / "s12_out"
+    inp.mkdir()
+    (inp / "paper.md").write_text(SAMPLE_PAPER, encoding="utf-8")
+    run_script("ingest_paper.py", ["--input-dir", inp, "--work-dir", work])
+    idx_path = work / "doc_index.json"
+
+    # Rename sec_2, split sec_3 at its second paragraph, then merge back, then scope to sec_2 & sec_3 only
+    p_rn = run_script("refine_structure.py", ["--index", idx_path, "rename", "--section", "sec_2", "--title", "2. Experimental Methods"])
+    assert p_rn.returncode == 0, p_rn.stderr
+
+    idx = json.loads(idx_path.read_text(encoding="utf-8"))
+    sec3_paras = [p["paragraph_id"] for p in idx["sources"][0]["paragraphs"] if p["section_id"] == "sec_3"]
+    assert len(sec3_paras) >= 2
+    p_sp = run_script("refine_structure.py", ["--index", idx_path, "split", "--at", sec3_paras[-1], "--title", "3.1 Salinity Sensitivity", "--level", "3"])
+    assert p_sp.returncode == 0, p_sp.stderr
+    new_sid = json.loads(p_sp.stdout)["correction"]["new_section"]
+
+    p_mg = run_script("refine_structure.py", ["--index", idx_path, "merge", "--from-sec", new_sid, "--into-sec", "sec_3"])
+    assert p_mg.returncode == 0, p_mg.stderr
+
+    p_sc = run_script("refine_structure.py", ["--index", idx_path, "scope", "--include", "sec_2", "sec_3", "--reason", "Case only requests Sections 2 and 3"])
+    assert p_sc.returncode == 0, p_sc.stderr
+
+    # Verify a result containing ONLY sec_2 and sec_3 achieves section_alignment_score == 1.0
+    res = build_valid_result("case-s12")
+    res["section_summaries"] = [s for s in res["section_summaries"] if s["section_id"] in ("sec_2", "sec_3")]
+    res["section_summaries"][0]["section_title"] = "2. Experimental Methods"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+
+    p_ver = run_script("verify_notes.py", ["--index", idx_path, "--result", out / "result.json", "--report", out / "report.json", "--strict"])
+    assert p_ver.returncode == 0, f"scoped verify failed: {p_ver.stdout} {p_ver.stderr}"
+    rep = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert rep["summary"]["section_alignment_score"] == 1.0
+    assert rep["summary"]["section_order_monotonic"] is True
+
+
+def test_scenario_13_epistemic_boundary_guard(tmp: Path) -> None:
+    inp, work, out = tmp / "s13_in", tmp / "s13_work", tmp / "s13_out"
+    inp.mkdir()
+    (inp / "paper.md").write_text(SAMPLE_PAPER, encoding="utf-8")
+    (inp / "empty_supp.txt").write_text("", encoding="utf-8")
+    run_script("ingest_paper.py", ["--input-dir", inp, "--work-dir", work])
+
+    res = build_valid_result("case-s13")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    run_script("verify_notes.py", ["--index", work / "doc_index.json", "--result", out / "result.json", "--report", out / "report.json"])
+    rep = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert any(i.get("category") == "epistemic_boundary" for i in rep["issues"])
+
+
 def main() -> int:
     tests = [
         ("1_happy_path_annotate_and_csv", test_scenario_1_happy_path_and_annotate),
@@ -561,6 +643,9 @@ def main() -> int:
         ("8_section_order_monotonicity", test_scenario_8_section_order_monotonicity),
         ("9_misleading_domain_label_audit", test_scenario_9_misleading_domain_label_audit),
         ("10_running_headers_and_twocol_zoning", test_scenario_10_running_headers_and_twocol_zoning),
+        ("11_resources_yaml_and_appendix_headings", test_scenario_11_resources_yaml_and_appendix_headings),
+        ("12_refine_structure_and_scope", test_scenario_12_refine_structure_and_scope),
+        ("13_epistemic_boundary_guard", test_scenario_13_epistemic_boundary_guard),
     ]
     with tempfile.TemporaryDirectory(prefix="lsn_selftest_") as td:
         tmp = Path(td)

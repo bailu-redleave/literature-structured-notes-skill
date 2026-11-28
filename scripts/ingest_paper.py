@@ -243,6 +243,7 @@ def detect_heading(line: str) -> Optional[Tuple[int, str]]:
         subs = s.count("sub")
         return min(subs + 1, 4), m_tex.group(2).strip()
 
+    # Numbered academic headings: "1. Introduction", "2.1 Methods", "3.2.1 Ablation"
     m_num = re.match(r"^(\d+(?:\.\d+){0,3})[.)]?\s+([A-Za-z\u4e00-\u9fff].{1,120})$", s)
     if m_num:
         num_str, rest = m_num.group(1), m_num.group(2).strip()
@@ -250,6 +251,21 @@ def detect_heading(line: str) -> Optional[Tuple[int, str]]:
             return None
         level = min(num_str.count(".") + 1, 4)
         return level, f"{num_str} {rest}"
+
+    # Appendix / Supplementary letter headings: "Appendix A: Proofs", "A.1 Setup", "S1. Details"
+    m_app = re.match(r"^(Appendix\s+[A-Z](?:\.\d+)*|Supplementary\s+(?:Note|Section|Method|Material)s?\s*[A-Z]?\d*)[.:：]?\s*(.{0,100})$", s, re.IGNORECASE)
+    if m_app:
+        prefix = m_app.group(1).strip()
+        rest = m_app.group(2).strip()
+        level = 2 if "." in prefix else 1
+        return level, (f"{prefix}: {rest}" if rest else prefix)
+
+    m_let = re.match(r"^([A-Z]\.\d+(?:\.\d+){0,2}|S\d+(?:\.\d+){0,2})[.)]?\s+([A-Za-z\u4e00-\u9fff].{1,120})$", s)
+    if m_let:
+        code, rest = m_let.group(1), m_let.group(2).strip()
+        if not re.match(r"^[\d.%+-]+\s+", rest):
+            level = min(code.count(".") + 1, 4)
+            return level, f"{code} {rest}"
 
     m_rom = re.match(r"^([IVXLCDM]+)\.\s+([A-Z][A-Za-z0-9\s\-:&/]{2,100})$", s)
     if m_rom and len(m_rom.group(1)) <= 5:
@@ -853,6 +869,8 @@ def build_structure_for_source(
         "end_page": cleaned_raw[0]["page"] if cleaned_raw else 1,
         "parent_id": None,
         "paragraph_count": 0,
+        "heading_source": "derived_unheaded",
+        "in_scope": True,
     })
 
     stack: List[Tuple[int, str]] = []
@@ -956,6 +974,8 @@ def build_structure_for_source(
                         "end_page": pnum,
                         "parent_id": parent_id,
                         "paragraph_count": 0,
+                        "heading_source": "native",
+                        "in_scope": True,
                     })
                     buf_lines.append(ln)
                     flush_buf()
@@ -994,10 +1014,57 @@ def extract_body_identifiers(pages: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"dois": dois, "arxiv_ids": arxivs}
 
 
-def discover_input_files(input_dir: Path) -> List[Path]:
+def parse_resources_yaml_subset(yaml_path: Path) -> List[Dict[str, str]]:
+    """Conservative pure-stdlib parser for Harbor environment/resources.yaml."""
+    if not yaml_path.exists():
+        return []
+    entries: List[Dict[str, str]] = []
+    current: Optional[Dict[str, str]] = None
+    try:
+        for raw_ln in yaml_path.read_text(encoding="utf-8").splitlines():
+            ln = raw_ln.split("#", 1)[0].rstrip()
+            if not ln.strip():
+                continue
+            m_item = re.match(r"^\s*-\s+([A-Za-z0-9_]+)\s*:\s*(.*)$", ln)
+            if m_item:
+                if current is not None:
+                    entries.append(current)
+                current = {m_item.group(1): m_item.group(2).strip().strip("'\"")}
+                continue
+            m_kv = re.match(r"^\s{2,}([A-Za-z0-9_]+)\s*:\s*(.*)$", ln)
+            if m_kv and current is not None:
+                current[m_kv.group(1)] = m_kv.group(2).strip().strip("'\"")
+        if current is not None:
+            entries.append(current)
+    except Exception:
+        return []
+    return entries
+
+
+def discover_resources_manifests(input_dir: Path, explicit_resources: Optional[Path] = None) -> List[Path]:
+    candidates: List[Path] = []
+    if explicit_resources and explicit_resources.exists():
+        candidates.append(explicit_resources.resolve())
+    for p in (
+        input_dir / "environment" / "resources.yaml",
+        input_dir / "resources.yaml",
+        input_dir.parent / "environment" / "resources.yaml",
+        Path("/environment/resources.yaml"),
+        Path("/app/environment/resources.yaml"),
+    ):
+        try:
+            if p.exists() and p.is_file() and p.resolve() not in candidates:
+                candidates.append(p.resolve())
+        except Exception:
+            continue
+    return candidates
+
+
+def discover_input_files(input_dir: Path, explicit_resources: Optional[Path] = None) -> Tuple[List[Path], List[Dict[str, str]]]:
     found: List[Path] = []
-    if not input_dir.exists():
-        return found
+    resource_entries: List[Dict[str, str]] = []
+    if not input_dir.exists() and not explicit_resources:
+        return found, resource_entries
 
     case_path = input_dir / "case.json"
     explicit_paths: List[Path] = []
@@ -1020,22 +1087,35 @@ def discover_input_files(input_dir: Path) -> List[Path]:
         except Exception:
             pass
 
+    # Resolve bundled files listed in environment/resources.yaml relative to its directory
+    for rmanifest in discover_resources_manifests(input_dir, explicit_resources):
+        base_dir = rmanifest.parent
+        for entry in parse_resources_yaml_subset(rmanifest):
+            resource_entries.append({**entry, "_manifest": str(rmanifest)})
+            rel_p = entry.get("path", "")
+            if rel_p:
+                cand = Path(rel_p) if Path(rel_p).is_absolute() else (base_dir / rel_p)
+                if cand.exists() and cand.is_file():
+                    if cand.suffix.lower() in (PDF_EXTS | TEXT_EXTS | HTML_EXTS | DATA_EXTS):
+                        explicit_paths.append(cand.resolve())
+
     seen = set()
     for p in explicit_paths:
-        if p.name.lower() not in SKIP_FILENAMES and p not in seen:
+        if p.name.lower() not in SKIP_FILENAMES and p.name.lower() != "resources.yaml" and p not in seen:
             seen.add(p)
             found.append(p)
 
-    for root, dirs, files in os.walk(input_dir):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__")
-        for fn in sorted(files):
-            if fn.startswith(".") or fn.lower() in SKIP_FILENAMES:
-                continue
-            p = (Path(root) / fn).resolve()
-            if p not in seen:
-                seen.add(p)
-                found.append(p)
-    return found
+    if input_dir.exists():
+        for root, dirs, files in os.walk(input_dir):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__")
+            for fn in sorted(files):
+                if fn.startswith(".") or fn.lower() in SKIP_FILENAMES or fn.lower() == "resources.yaml":
+                    continue
+                p = (Path(root) / fn).resolve()
+                if p not in seen:
+                    seen.add(p)
+                    found.append(p)
+    return found, resource_entries
 
 
 def render_outline_md(doc_index: Dict[str, Any]) -> str:
@@ -1099,11 +1179,12 @@ def ingest_directory(
     ocr_max_pages: Optional[int] = None,
     render_problem_pages: bool = False,
     config_path: Optional[Path] = None,
+    resources_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     cfg = load_config(config_path)
     effective_ocr_max = ocr_max_pages if ocr_max_pages is not None else int(cfg.get("ocr_default_max_pages", 15))
     work_dir.mkdir(parents=True, exist_ok=True)
-    files = discover_input_files(input_dir)
+    files, resource_entries = discover_input_files(input_dir, explicit_resources=resources_path)
     all_hazards: List[Dict[str, Any]] = []
     sources_out: List[Dict[str, Any]] = []
     all_text_for_lang: List[str] = []
@@ -1193,9 +1274,11 @@ def ingest_directory(
         })
 
     doc_index = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "input_dir": str(input_dir),
+        "resources_manifest_entries": resource_entries,
+        "structure_corrections": [],
         "stats": {
             "source_count": len(sources_out),
             "total_pages": total_pages,
@@ -1216,6 +1299,7 @@ def main() -> int:
     parser.add_argument("--input-dir", required=True, help="Input directory containing case.json, task.md, and papers.")
     parser.add_argument("--work-dir", required=True, help="Working directory for doc_index.json and doc_outline.md.")
     parser.add_argument("--config", default=None, help="Optional path to custom parser_config.json.")
+    parser.add_argument("--resources", default=None, help="Optional path to environment/resources.yaml.")
     parser.add_argument("--ocr-max-pages", type=int, default=None, help="Max scanned pages to OCR if tesseract is installed.")
     parser.add_argument("--render-problem-pages", action="store_true", help="Render PNG previews for scanned/garbled pages.")
     args = parser.parse_args()
@@ -1226,6 +1310,7 @@ def main() -> int:
         ocr_max_pages=args.ocr_max_pages,
         render_problem_pages=args.render_problem_pages,
         config_path=Path(args.config) if args.config else None,
+        resources_path=Path(args.resources) if args.resources else None,
     )
     print(json.dumps({
         "status": "ok",
