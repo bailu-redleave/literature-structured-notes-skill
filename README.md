@@ -1,8 +1,9 @@
 # Literature Structured Notes（文献总结与结构化笔记 Skill）
 
 - **Skill 名称**：`literature-structured-notes`
-- **版本**：`1.1.0`
-- **适用环境**：Harbor / DeepSeek Harness、本地 Agent CLI、以及任意支持 `SKILL.md` 的科研阅读工作流
+- **版本**：`1.2.0`
+- **开源许可**：MIT（见 `LICENSE.txt`）
+- **适用环境**：Harbor / DeepSeek Harness、本地 Agent CLI、以及任意支持 `SKILL.md` 的科研阅读工作流（运行期完全离线，不联网、不装包、脚本不调用 LLM）
 - **核心依赖**：Python 3.9+ 标准库（零强制第三方 Python 依赖），自动探测并复用容器内 PDF/OCR/Office 渲染工具
 
 ---
@@ -52,17 +53,20 @@
 | `SKILL.md` | Skill 本体 | YAML frontmatter 与 Agent 四阶段执行协议 |
 | `README.md` | 使用说明 | 完整安装、依赖、调用方式、限制与维护说明 |
 | `config/parser_config.json` | 可复用解析配置 | 可自定义的扫描页阈值、双栏参数、OCR 语言、模糊匹配阈值与中英同义词词表 |
-| `scripts/ingest_paper.py` | 入库解析脚本 | 多格式入库、双栏分区重排、页眉页脚去噪、表格提取、OCR 兜底与风险检测 |
+| `scripts/ingest_paper.py` | 入库解析脚本 | 多格式入库（含 `environment/resources.yaml` 发现）、双栏分区重排、页眉页脚去噪、附录字母标题识别、表格提取、OCR 兜底与风险检测 |
+| `scripts/refine_structure.py` | 章节树微调脚本 | 确定性 `split`/`merge`/`rename`/`scope` 修正章节切分并记录 `structure_corrections` 变更日志 |
 | `scripts/plan_contract.py` | 契约规划脚本 | 解析 `output_contract`、核查错误领域标签并写入早落盘检查点 |
 | `scripts/query_index.py` | 确定性查询脚本 | 按章/按页带段落编号读取、正则检索、图表提取、引文定位与术语/数值预提取 |
-| `scripts/verify_notes.py` | 程序化核验脚本 | 契约、章节顺序、引文锚点、数值落地、缩写去重与中英数值冲突审计 |
+| `scripts/verify_notes.py` | 程序化核验脚本 | 契约、章节顺序（兼容 `in_scope`）、引文锚点、数值落地、缩写去重、认知边界与中英数值冲突审计 |
 | `scripts/render_notes.py` | 多视图渲染脚本 | 输出 Markdown 笔记、论文卡片 JSON、知识点 JSON、证据台账与对比 CSV |
-| `scripts/self_test.py` | 离线自测脚本 | 10 场景端到端回归测试（全程在临时目录运行，零污染） |
+| `scripts/self_test.py` | 离线自测脚本 | 13 场景端到端回归测试（全程在临时目录运行，零污染） |
 | `references/field_dictionary.md` | 字段字典 | 输出 Schema、空值语义及机器核验/人工确认边界 |
+| `references/task_types.md` | 任务类型适配 | 五类阅读任务（卡片/QA/局部抽取/核验/对比）与认知纪律规范 |
 | `references/anchor_spec.md` | 锚点规范 | 统一锚点格式、文本归一化与核验阈值 |
 | `references/exception_playbook.md` | 异常处置手册 | 扫描件、加密、双栏、乱码、超长文、双语与冲突的 7 类处置预案 |
 | `references/methodology_and_boundaries.md` | 方法与边界 | 设计原理、适用范围与公平对照评测方法 |
 | `references/failure_modes_and_lessons.md` | 经验沉淀 | 基础 Agent 在真实论文上的典型失败模式与实证改进机制 |
+| `LICENSE.txt` | 开源许可 | MIT 许可协议（`.txt` 扩展名确保完全通过 Harbor 资源格式预检） |
 | `templates/paper_card.schema.json` | JSON Schema | 论文卡片标准 Schema |
 | `templates/result_contract.template.json` | JSON 模板 | `result.json` 标准信封模板 |
 | `templates/structured_note.template.md` | Markdown 模板 | 供人工或 Agent 复用的单篇结构化笔记模板 |
@@ -128,5 +132,6 @@ python3 -B scripts/self_test.py
   2. 仅以矢量图/无数据表曲线形式呈现的数值，或严重损坏的数学公式字体，需要人工对照渲染 PNG 复核（脚本会自动标入 `human_review_checklist`）。
   3. 程序化数值落地核验检查的是表面数值是否在所引页码出现，复杂跨表推导的语义正确性仍建议由领域专家确认。
 - **版本与维护**：
+  - `v1.2.0`：新增 `environment/resources.yaml` 自动发现与相对路径解析、附录字母标题（`Appendix A` / `A.1` / `S1.`）识别、`heading_source`（`native` vs `derived_unheaded`）标记、确定性章节微调脚本 `scripts/refine_structure.py`（`split`/`merge`/`rename`/`scope`）、`references/task_types.md` 认知纪律与五类题型适配、`LICENSE.txt`（MIT），以及 13 场景离线回归测试。
   - `v1.1.0`：新增 `config/parser_config.json`、`scripts/query_index.py`、页眉页脚去重、跨栏大图分区重排、PDF 表格抽取、`label_audit` 错误领域标签核查、章节顺序单调性核验、中英双语数值冲突检测、`--annotate-result` 安全标注、`comparison_row.csv`、以及 10 场景自测套件与可复用模板。
   - `v1.0.0`：初始四阶段纯标准库流水线与 6 场景离线自测。
