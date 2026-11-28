@@ -1,1 +1,43 @@
-init
+{
+  "schema_version": "1.1",
+  "description": "Reusable parser, anchor-verification, and terminology normalization configuration for literature-structured-notes. Users can override this file via --config without editing Python scripts.",
+  "ingestion": {
+    "scanned_page_min_meaningful_chars": 40,
+    "ocr_default_max_pages": 15,
+    "ocr_dpi": 200,
+    "ocr_languages": ["eng+chi_sim", "eng"],
+    "virtual_page_max_chars": 6000,
+    "ultra_long_page_threshold": 30,
+    "ultra_long_char_threshold": 150000,
+    "garbled_bad_char_count_threshold": 4,
+    "garbled_bad_char_ratio_threshold": 0.015,
+    "two_column_left_max_x_ratio": 0.54,
+    "two_column_right_min_x_ratio": 0.46,
+    "two_column_min_blocks_per_side": 3,
+    "running_header_footer_min_pages": 3,
+    "running_header_footer_min_ratio": 0.4,
+    "extract_tables": true
+  },
+  "verification": {
+    "fuzzy_quote_threshold": 0.85,
+    "min_anchor_hit_rate_for_pass": 0.90,
+    "min_section_alignment_warning_threshold": 0.75,
+    "require_validity_preconditions": true,
+    "require_limitations": true,
+    "require_section_order_monotonicity": true
+  },
+  "normalization": {
+    "custom_synonym_groups": [
+      ["large language model", "llm", "大语言模型"],
+      ["retrieval-augmented generation", "rag", "检索增强生成"],
+      ["membrane distillation", "md", "膜蒸馏"],
+      ["molecular dynamics", "md simulation", "分子动力学"],
+      ["density functional theory", "dft", "密度泛函理论"],
+      ["scanning electron microscopy", "sem", "扫描电子显微镜"],
+      ["transmission electron microscopy", "tem", "透射电子显微镜"],
+      ["x-ray diffraction", "xrd", "x射线衍射"],
+      ["root mean square error", "rmse", "均方根误差"],
+      ["mean absolute error", "mae", "平均绝对误差"]
+    ]
+  }
+}
