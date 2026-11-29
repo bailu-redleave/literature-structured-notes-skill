@@ -1,6 +1,29 @@
 {
-  "schema_version": "1.1",
-  "description": "Reusable parser, anchor-verification, and terminology normalization configuration for literature-structured-notes. Users can override this file via --config without editing Python scripts.",
+  "schema_version": "1.4",
+  "description": "Reusable parser, anchor-verification, and terminology normalization configuration for literature-structured-notes. Override via --config without editing Python scripts.",
+  "tuning_guide": {
+    "scanned_page_min_meaningful_chars": "Raise to 80 if PDF has watermark text on scanned pages; lower to 20 for figure-heavy slides.",
+    "running_header_footer_min_pages": "Minimum pages a repeated edge line must appear on (default 2 with middle-line protection).",
+    "fuzzy_quote_threshold": "Lower to 0.80 for noisy OCR transcripts; keep 0.85 for born-digital PDFs.",
+    "max_table_rows_markdown": "Increase when summarizing long appendix data tables (default 60).",
+    "presets": {
+      "nature_two_column": {
+        "scanned_page_min_meaningful_chars": 40,
+        "fuzzy_quote_threshold": 0.85,
+        "max_table_rows_markdown": 60
+      },
+      "ieee_conference": {
+        "scanned_page_min_meaningful_chars": 40,
+        "fuzzy_quote_threshold": 0.85,
+        "max_table_rows_markdown": 50
+      },
+      "cnki_chinese_journal": {
+        "scanned_page_min_meaningful_chars": 30,
+        "fuzzy_quote_threshold": 0.82,
+        "ocr_languages": ["chi_sim+eng", "chi_sim", "eng"]
+      }
+    }
+  },
   "ingestion": {
     "scanned_page_min_meaningful_chars": 40,
     "ocr_default_max_pages": 15,
@@ -11,17 +34,17 @@
     "ultra_long_char_threshold": 150000,
     "garbled_bad_char_count_threshold": 4,
     "garbled_bad_char_ratio_threshold": 0.015,
-    "two_column_left_max_x_ratio": 0.54,
-    "two_column_right_min_x_ratio": 0.46,
-    "two_column_min_blocks_per_side": 3,
-    "running_header_footer_min_pages": 3,
+    "running_header_footer_min_pages": 2,
     "running_header_footer_min_ratio": 0.4,
+    "max_table_rows_markdown": 60,
     "extract_tables": true
   },
   "verification": {
     "fuzzy_quote_threshold": 0.85,
+    "suspect_quote_threshold": 0.70,
     "min_anchor_hit_rate_for_pass": 0.90,
     "min_section_alignment_warning_threshold": 0.75,
+    "page_scan_budget_seconds": 20.0,
     "require_validity_preconditions": true,
     "require_limitations": true,
     "require_section_order_monotonicity": true
@@ -30,8 +53,8 @@
     "custom_synonym_groups": [
       ["large language model", "llm", "大语言模型"],
       ["retrieval-augmented generation", "rag", "检索增强生成"],
-      ["membrane distillation", "md", "膜蒸馏"],
-      ["molecular dynamics", "md simulation", "分子动力学"],
+      ["membrane distillation", "膜蒸馏"],
+      ["molecular dynamics", "分子动力学"],
       ["density functional theory", "dft", "密度泛函理论"],
       ["scanning electron microscopy", "sem", "扫描电子显微镜"],
       ["transmission electron microscopy", "tem", "透射电子显微镜"],
