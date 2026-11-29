@@ -1,25 +1,37 @@
 #!/usr/bin/env python3
-"""Deterministic structure refinement CLI over /app/work/doc_index.json.
+"""Deterministic structure refinement CLI over /app/work/doc_index.json (v1.4).
 
-Allows the Agent to correct imperfect heuristic heading detection without
-losing paragraph provenance or fabricating headings:
-  - split  : Split a section at a specific paragraph_id (before or after)
-  - merge  : Merge a false/duplicate section into a target section
-  - rename : Fix a garbled OCR/PDF section title (records title_correction)
-  - scope  : Mark requested sections in_scope=true and others in_scope=false
-             while preserving the full native section tree.
-
-Every operation appends an auditable record to doc_index["structure_corrections"]
-and regenerates doc_outline.md.
+BOM-safe (utf-8-sig), atomic write, and clean JSON error output (no raw tracebacks).
 """
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+sys.dont_write_bytecode = True
+
+
+def die(detail: str, code: int = 1) -> int:
+    print(json.dumps({"status": "error", "stage": "refine_structure", "detail": detail}, ensure_ascii=False))
+    return code
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def slugify_id(title: str, existing: set) -> str:
@@ -39,12 +51,12 @@ def slugify_id(title: str, existing: set) -> str:
 
 def find_source(doc_index: Dict[str, Any], source_filter: Optional[str]) -> Dict[str, Any]:
     sources = doc_index.get("sources", [])
-    if not sources:
+    if not isinstance(sources, list) or not sources:
         raise ValueError("doc_index.json has no sources.")
     if not source_filter:
         return sources[0]
     for s in sources:
-        if source_filter in (s.get("source_file"), s.get("basename")):
+        if isinstance(s, dict) and source_filter in (s.get("source_file"), s.get("basename")):
             return s
     raise ValueError(f"Source '{source_filter}' not found in doc_index.json.")
 
@@ -70,29 +82,24 @@ def recompute_section_bounds(src: Dict[str, Any]) -> None:
             sec["paragraph_count"] = 0
 
 
-def op_split(
-    doc_index: Dict[str, Any],
-    src: Dict[str, Any],
-    at_para: str,
-    title: str,
-    level: int,
-    position: str,
-    reason: str,
-) -> Dict[str, Any]:
+def op_split(doc_index: Dict[str, Any], src: Dict[str, Any], at_para: str, title: str, level: int, position: str, reason: str) -> Dict[str, Any]:
     paras = src.get("paragraphs", [])
     idx = next((i for i, p in enumerate(paras) if p["paragraph_id"] == at_para), None)
     if idx is None:
         raise ValueError(f"Paragraph '{at_para}' not found in source '{src['source_file']}'.")
-
     split_idx = idx if position == "before" else idx + 1
     if split_idx >= len(paras):
         raise ValueError(f"Cannot split '{position}' the last paragraph '{at_para}'.")
+    if position == "after" and paras[split_idx]["section_id"] != paras[idx]["section_id"]:
+        raise ValueError(
+            f"Cannot split 'after' paragraph '{at_para}': it is already the last paragraph of "
+            f"section '{paras[idx]['section_id']}' (would cross into '{paras[split_idx]['section_id']}')."
+        )
 
     old_sec_id = paras[split_idx]["section_id"]
     existing_ids = {s["section_id"] for s in src.get("sections", [])}
     new_sec_id = slugify_id(title, existing_ids)
 
-    # Reassign contiguous paragraphs belonging to old_sec_id from split_idx onward
     reassigned = 0
     for j in range(split_idx, len(paras)):
         if paras[j]["section_id"] != old_sec_id:
@@ -101,13 +108,11 @@ def op_split(
         paras[j]["section_title"] = title
         reassigned += 1
 
-    # Also update object refs pointing to those paragraphs
     reassigned_pids = {paras[j]["paragraph_id"] for j in range(split_idx, split_idx + reassigned)}
     for obj in src.get("objects", []):
         if obj.get("paragraph_id") in reassigned_pids:
             obj["section_id"] = new_sec_id
 
-    # Insert new section right after old_sec_id in sections list
     secs = src.get("sections", [])
     old_pos = next((i for i, s in enumerate(secs) if s["section_id"] == old_sec_id), len(secs) - 1)
     new_sec = {
@@ -140,13 +145,7 @@ def op_split(
     return rec
 
 
-def op_merge(
-    doc_index: Dict[str, Any],
-    src: Dict[str, Any],
-    from_sec: str,
-    into_sec: str,
-    reason: str,
-) -> Dict[str, Any]:
+def op_merge(doc_index: Dict[str, Any], src: Dict[str, Any], from_sec: str, into_sec: str, reason: str) -> Dict[str, Any]:
     secs = src.get("sections", [])
     target = next((s for s in secs if s["section_id"] == into_sec), None)
     victim = next((s for s in secs if s["section_id"] == from_sec), None)
@@ -181,13 +180,7 @@ def op_merge(
     return rec
 
 
-def op_rename(
-    doc_index: Dict[str, Any],
-    src: Dict[str, Any],
-    sec_id: str,
-    new_title: str,
-    reason: str,
-) -> Dict[str, Any]:
+def op_rename(doc_index: Dict[str, Any], src: Dict[str, Any], sec_id: str, new_title: str, reason: str) -> Dict[str, Any]:
     target = next((s for s in src.get("sections", []) if s["section_id"] == sec_id), None)
     if target is None:
         raise ValueError(f"Section '{sec_id}' not found in '{src['source_file']}'.")
@@ -211,12 +204,7 @@ def op_rename(
     return rec
 
 
-def op_scope(
-    doc_index: Dict[str, Any],
-    src: Dict[str, Any],
-    include_ids: List[str],
-    reason: str,
-) -> Dict[str, Any]:
+def op_scope(doc_index: Dict[str, Any], src: Dict[str, Any], include_ids: List[str], reason: str) -> Dict[str, Any]:
     inc_set = set(include_ids)
     in_list: List[str] = []
     out_list: List[str] = []
@@ -238,6 +226,38 @@ def op_scope(
     }
     doc_index.setdefault("structure_corrections", []).append(rec)
     return rec
+
+
+def sync_outline_if_present(idx_path: Path, doc_index: Dict[str, Any]) -> bool:
+    outline_path = idx_path.parent / "doc_outline.md"
+    if not outline_path.exists():
+        return False
+    lines: List[str] = [
+        "# Document Structure & Provenance Outline (Synced after refine_structure)",
+        "",
+    ]
+    for src in doc_index.get("sources", []):
+        lines.append(f"## Source: `{src.get('source_file', '')}` ({src.get('page_count', 0)} pages)")
+        lines.append("")
+        for sec in src.get("sections", []):
+            indent = "  " * max(0, int(sec.get("level", 1)) - 1)
+            scope_tag = "" if sec.get("in_scope", True) else " `[OUT_OF_SCOPE]`"
+            lines.append(
+                f"{indent}- `{sec['section_id']}` **{sec['section_title']}** "
+                f"(p.{sec.get('start_page', '?')}–{sec.get('end_page', '?')}, {sec.get('paragraph_count', 0)} paras){scope_tag}"
+            )
+        lines.append("")
+    tmp = outline_path.with_name(outline_path.name + ".tmp")
+    try:
+        tmp.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+        os.replace(tmp, outline_path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return True
 
 
 def main() -> int:
@@ -269,23 +289,30 @@ def main() -> int:
 
     args = parser.parse_args()
     idx_path = Path(args.index)
-    doc_index = json.loads(idx_path.read_text(encoding="utf-8"))
-    src = find_source(doc_index, args.source)
+    if not idx_path.exists() or idx_path.is_dir():
+        return die(f"Index file not found: {idx_path}")
 
-    if args.cmd == "split":
-        rec = op_split(doc_index, src, args.at, args.title, args.level, args.position, args.reason)
-    elif args.cmd == "merge":
-        rec = op_merge(doc_index, src, args.from_sec, args.into_sec, args.reason)
-    elif args.cmd == "rename":
-        rec = op_rename(doc_index, src, args.section, args.title, args.reason)
-    elif args.cmd == "scope":
-        rec = op_scope(doc_index, src, args.include, args.reason)
-    else:
-        raise ValueError(f"Unknown command: {args.cmd}")
-
-    idx_path.write_text(json.dumps(doc_index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"status": "ok", "correction": rec}, ensure_ascii=False))
-    return 0
+    try:
+        doc_index = json.loads(idx_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(doc_index, dict):
+            return die("doc_index.json root must be a JSON object.")
+        src = find_source(doc_index, args.source)
+        if args.cmd == "split":
+            rec = op_split(doc_index, src, args.at, args.title, args.level, args.position, args.reason)
+        elif args.cmd == "merge":
+            rec = op_merge(doc_index, src, args.from_sec, args.into_sec, args.reason)
+        elif args.cmd == "rename":
+            rec = op_rename(doc_index, src, args.section, args.title, args.reason)
+        elif args.cmd == "scope":
+            rec = op_scope(doc_index, src, args.include, args.reason)
+        else:
+            return die(f"Unknown command: {args.cmd}")
+        atomic_write_json(idx_path, doc_index)
+        outline_synced = sync_outline_if_present(idx_path, doc_index)
+        print(json.dumps({"status": "ok", "outline_synced": outline_synced, "correction": rec}, ensure_ascii=False))
+        return 0
+    except Exception as exc:
+        return die(f"{type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":
